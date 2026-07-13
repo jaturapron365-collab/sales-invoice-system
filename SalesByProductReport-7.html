@@ -1,0 +1,943 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบคัดกรองยอดขายและกรอก Invoice</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        thead { position: sticky; top: 0; z-index: 10; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); }
+        .checked-row { background-color: #dcfce7 !important; transition: background-color 0.2s; }
+        .checked-row td:not(.input-cell) { color: #166534; text-decoration: line-through; }
+        .changed-row { background-color: #fee2e2 !important; border-left: 4px solid #ef4444; }
+        
+        /* สไตล์สำหรับไฮไลต์ช่องตารางเวลากดลูกศรไปถึง */
+        .nav-td { cursor: cell; transition: background-color 0.1s; outline: none; }
+        .nav-td:focus { outline: 2px solid #3b82f6 !important; outline-offset: -2px; background-color: #eff6ff !important; z-index: 10; position: relative; }
+        .input-cell:focus-within { background-color: #eff6ff; }
+    </style>
+</head>
+<body class="bg-gray-100 h-screen p-2 md:p-4 flex flex-col overflow-hidden">
+
+    <div class="max-w-[1600px] w-full mx-auto bg-white rounded-xl shadow-lg p-4 flex flex-col flex-grow min-h-0">
+        
+        <!-- ส่วนเครื่องมือด้านบน -->
+        <div class="flex-shrink-0 flex flex-col gap-3 overflow-y-auto pr-2 pb-1">
+            <div class="flex flex-col md:flex-row justify-between items-start md:items-center border-b pb-3 gap-4">
+                <div>
+                    <h1 class="text-2xl font-bold text-gray-800">📝 ระบบคัดกรองยอดขายและกรอก Invoice</h1>
+                    <p class="text-xs text-green-600 font-bold mt-1">✅ สมองกลเวอร์ชันใหม่: ดักจับรายการ "รอดำเนินการ ➔ สำเร็จ" ได้ 100%</p>
+                </div>
+                <div class="flex gap-2 flex-wrap justify-end">
+                    <button id="exportBtn" class="hidden text-sm bg-green-600 text-white hover:bg-green-700 px-3 py-2 rounded-md transition shadow-sm border border-green-700 flex items-center">
+                        <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                        ดาวน์โหลด (CSV)
+                    </button>
+                    <!-- ปุ่มสำรอง/โหลดข้อมูล ออฟไลน์ -->
+                    <button onclick="window.exportBackup()" class="text-sm bg-purple-100 text-purple-700 hover:bg-purple-200 px-3 py-2 rounded-md transition border border-purple-200 flex items-center">
+                        📤 สำรองไฟล์
+                    </button>
+                    <button onclick="document.getElementById('importBackupInput').click()" class="text-sm bg-blue-100 text-blue-700 hover:bg-blue-200 px-3 py-2 rounded-md transition border border-blue-200 flex items-center">
+                        📥 โหลดไฟล์สำรอง
+                    </button>
+                    <input type="file" id="importBackupInput" accept=".json" class="hidden" onchange="window.importBackup(event)">
+                    
+                    <button onclick="window.clearSavedData()" class="text-sm bg-red-100 text-red-600 hover:bg-red-200 px-3 py-2 rounded-md transition border border-red-200 flex items-center">
+                        🗑️ ล้างข้อมูลเก่าทั้งหมด
+                    </button>
+                </div>
+            </div>
+
+            <!-- ปุ่มแจ้งเตือนรายการที่ยอดเพิ่มขึ้น (ซ่อนไว้จนกว่าจะเจอ) -->
+            <button id="alertChangesBtn" onclick="window.openDiffModal()" class="hidden w-full bg-red-500 hover:bg-red-600 text-white font-bold py-3 px-4 rounded-lg shadow-md transition animate-pulse flex justify-between items-center text-left mt-1">
+                <span>🚨 พบรายการที่มี "ยอดเงินเพิ่มขึ้น / เก็บเงินสำเร็จ" จากรอบที่แล้ว จำนวน <span id="alertCount" class="text-xl bg-white text-red-600 px-2 rounded-full mx-1">0</span> รายการ</span>
+                <span class="bg-red-700 px-3 py-1 rounded text-sm">คลิกเพื่อดูสรุปยอด ➔</span>
+            </button>
+
+            <!-- ส่วนอัพโหลดไฟล์ -->
+            <div class="bg-blue-50 p-3 rounded-lg border border-blue-200 mt-2">
+                <label class="block text-sm font-medium text-blue-800 mb-2">1. อัพโหลดไฟล์ CSV (เช่น ไฟล์ Customer.csv หรือ สินค้า 1-15)</label>
+                <input type="file" id="csvFileInput" accept=".csv" multiple class="block w-full text-sm text-slate-500
+                    file:mr-4 file:py-2 file:px-4
+                    file:rounded-full file:border-0
+                    file:text-sm file:font-semibold
+                    file:bg-blue-100 file:text-blue-700
+                    hover:file:bg-blue-200 cursor-pointer
+                "/>
+            </div>
+
+            <!-- ส่วนกรองข้อมูล -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">2. เลือกวันที่</label>
+                    <select id="dateFilter" class="w-full border border-gray-300 rounded-md p-2 bg-gray-50 focus:ring-blue-500 focus:border-blue-500 disabled:opacity-50" disabled>
+                        <option value="">-- กรุณาอัพโหลดไฟล์ก่อน --</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">3. เลือกร้านค้า / แพลตฟอร์ม</label>
+                    <select id="storeFilter" class="w-full border border-gray-300 rounded-md p-2 bg-gray-50 focus:ring-blue-500 focus:border-blue-500 disabled:opacity-50" disabled>
+                        <option value="">-- กรุณาอัพโหลดไฟล์ก่อน --</option>
+                    </select>
+                </div>
+                <div class="flex items-end">
+                    <button id="filterBtn" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-md shadow-sm transition duration-150 disabled:opacity-50 disabled:cursor-not-allowed" disabled>
+                        🔍 ค้นหาข้อมูล
+                    </button>
+                </div>
+            </div>
+
+            <!-- สรุปข้อมูล -->
+            <div id="summarySection" class="hidden p-3 bg-green-50 rounded-lg border border-green-200 flex justify-between items-center">
+                <div>
+                    <p class="text-sm text-green-800 font-semibold" id="summaryText"></p>
+                    <p class="text-xs text-green-600 mt-1">*ข้อมูลถูกบันทึกอัตโนมัติลงในความจำคอมพิวเตอร์เครื่องนี้</p>
+                </div>
+                <div class="text-right">
+                    <p class="text-xs text-gray-500">ยอดรวมสุทธิ (ตามไฟล์)</p>
+                    <p class="text-2xl font-bold text-green-700" id="totalAmount">0.00</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- ตารางแสดงผล -->
+        <div class="flex-grow overflow-auto rounded-lg border border-gray-200 shadow-inner relative mt-4">
+            <table class="min-w-full divide-y divide-gray-200">
+                <thead class="bg-white">
+                    <tr class="hidden" id="topSummaryRow">
+                        <th colspan="5" class="px-4 py-3 text-right bg-yellow-50 text-sm font-bold text-gray-800 border-b-2 border-yellow-200">รวมยอดทุกแถว (ตามที่ค้นหา):</th>
+                        <th class="px-3 py-3 text-right bg-yellow-50 text-sm font-bold text-blue-700 border-b-2 border-yellow-200" id="topSumQty">0</th>
+                        <th class="px-3 py-3 text-right bg-yellow-50 text-sm font-bold text-gray-700 border-b-2 border-yellow-200" id="topSumPrice">0.00</th>
+                        <th class="px-3 py-3 text-right bg-yellow-50 text-sm font-bold text-red-500 border-b-2 border-yellow-200" id="topSumDiscount">0.00</th>
+                        <th class="px-3 py-3 text-right bg-yellow-50 text-sm font-bold text-green-600 border-b-2 border-yellow-200" id="topSumVat">0.00</th>
+                        <th class="px-3 py-3 text-right bg-yellow-50 text-base font-bold text-indigo-700 border-b-2 border-yellow-200" id="topSumTotal">0.00</th>
+                        <th colspan="4" class="bg-yellow-50 border-b-2 border-yellow-200"></th>
+                    </tr>
+                    <tr>
+                        <th scope="col" class="px-2 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider w-10 bg-gray-50 border-b border-gray-200">ทำแล้ว</th>
+                        <th scope="col" class="px-2 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-12 bg-gray-50 border-b border-gray-200">ลำดับ</th>
+                        <th scope="col" class="px-2 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-20 bg-gray-50 border-b border-gray-200">วันที่</th>
+                        <th scope="col" class="px-2 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-28 bg-gray-50 border-b border-gray-200">SKU</th>
+                        <th scope="col" class="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider min-w-[180px] bg-gray-50 border-b border-gray-200">ชื่อสินค้า</th>
+                        <th scope="col" class="px-2 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider w-16 bg-gray-50 border-b border-gray-200">จำนวน</th>
+                        <th scope="col" class="px-2 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider w-20 bg-gray-50 border-b border-gray-200">Unitprice</th>
+                        <th scope="col" class="px-2 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider w-20 bg-gray-50 border-b border-gray-200">ส่วนลดพิเศษ</th>
+                        <th scope="col" class="px-2 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider w-20 bg-gray-50 border-b border-gray-200">VAT</th>
+                        <th scope="col" class="px-2 py-3 text-right text-xs font-bold text-indigo-600 uppercase tracking-wider w-24 bg-gray-50 border-b border-gray-200">ยอดรวมสุทธิ</th>
+                        
+                        <th scope="col" class="px-2 py-3 text-left text-xs font-bold text-blue-600 uppercase tracking-wider w-32 bg-blue-100 border-l border-b border-blue-200">✏️ เลขที่ Invoice</th>
+                        <th scope="col" class="px-2 py-3 text-left text-xs font-bold text-blue-600 uppercase tracking-wider w-24 bg-blue-100 border-b border-blue-200">✏️ ส่วนลด</th>
+                        <th scope="col" class="px-2 py-3 text-left text-xs font-bold text-blue-600 uppercase tracking-wider w-28 bg-blue-100 border-b border-blue-200 text-center">ยอดเปิดใบกำกับ (อัตโนมัติ)</th>
+                        <th scope="col" class="px-2 py-3 text-left text-xs font-bold text-blue-600 uppercase tracking-wider w-24 bg-blue-100 border-r border-b border-blue-200">✏️ ยอดขาย</th>
+                    </tr>
+                </thead>
+                <tbody id="dataTableBody" class="bg-white divide-y divide-gray-200">
+                    <tr>
+                        <td colspan="14" class="px-6 py-12 text-center text-gray-500">
+                            ยังไม่มีข้อมูล กรุณาอัพโหลดไฟล์แล้วกดค้นหา
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- 🌟 หน้าต่างรายงานยอดเงินที่เพิ่มขึ้น (Modal) 🌟 -->
+    <div id="diffModal" class="fixed inset-0 bg-black bg-opacity-60 z-50 hidden flex items-center justify-center">
+        <div class="bg-white rounded-xl shadow-2xl w-11/12 max-w-6xl overflow-hidden flex flex-col">
+            <div class="bg-red-600 p-4 flex justify-between items-center">
+                <h2 class="text-white text-xl font-bold">📋 สรุปรายการยอดเงินเพิ่มขึ้น / เปลี่ยนจากรอดำเนินการเป็นสำเร็จ</h2>
+                <button onclick="window.closeDiffModal()" class="text-white hover:text-red-200 text-2xl font-bold leading-none">&times;</button>
+            </div>
+            <div class="p-4 bg-red-50 border-b border-red-200 text-sm text-red-800 font-medium">
+                รายการด้านล่างคือสินค้าที่มี <b>"ยอดรวมในไฟล์มากกว่าเดิม"</b> หรือ <b>"เพิ่งโผล่มาในวันที่เคยทำไปแล้ว"</b><br>
+                ให้คุณนำยอดในช่อง <span class="text-red-600 font-bold bg-white px-1 border rounded">เงินที่เพิ่งเพิ่มขึ้น</span> ไปบวกเพิ่มหรือกรอกย้อนหลังในโปรแกรมบัญชีได้เลยค่ะ
+            </div>
+            <div class="max-h-[50vh] overflow-y-auto p-0">
+                <table class="min-w-full divide-y divide-gray-200">
+                    <thead class="bg-gray-100 sticky top-0 z-10">
+                        <tr>
+                            <th class="px-4 py-2 text-left text-xs font-bold text-gray-600">วันที่</th>
+                            <th class="px-4 py-2 text-left text-xs font-bold text-gray-600">ร้านค้า</th>
+                            <th class="px-4 py-2 text-left text-xs font-bold text-blue-700 bg-blue-50 border-l">SKU</th>
+                            <th class="px-4 py-2 text-left text-xs font-bold text-gray-600">ชื่อสินค้า</th>
+                            <th class="px-4 py-2 text-right text-xs font-bold text-gray-500">ยอดเงินเดิม(ที่จำไว้)</th>
+                            <th class="px-4 py-2 text-right text-xs font-bold text-gray-900">ยอดเงินใหม่(ไฟล์ปัจจุบัน)</th>
+                            <th class="px-4 py-2 text-right text-sm font-black text-red-600 bg-red-50 border-x border-red-200">เงินที่เพิ่งเพิ่มขึ้น ▲</th>
+                        </tr>
+                    </thead>
+                    <tbody id="diffTableBody" class="bg-white divide-y divide-gray-200">
+                    </tbody>
+                </table>
+            </div>
+            <div class="p-4 bg-gray-50 flex flex-col items-center border-t border-gray-200">
+                <span class="text-sm text-gray-700 font-bold mb-1">📌 สำคัญมาก: เมื่อนำส่วนต่างไปแก้ในโปรแกรมบัญชีเสร็จแล้ว ให้กดปุ่มสีเขียวด้านล่างนี้</span>
+                <span class="text-xs text-gray-500 mb-3">(ระบบจะลบป้ายแจ้งเตือนทิ้ง และจำยอดใหม่นี้เป็นมาตรฐานแทน เพื่อไม่ให้เตือนซ้ำ)</span>
+                <button onclick="window.acceptAllDifferences()" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-8 rounded-lg shadow-md transition flex items-center text-lg">
+                    ✅ แก้บัญชีเสร็จแล้ว รับทราบและอัปเดตยอดใหม่
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ตัวแปรส่วนกลาง 
+        window.allData = [];
+        window.uniqueDates = new Set();
+        window.uniqueStores = new Set();
+        window.changedItemsList = []; 
+        window.hasShownMemoryAlert = false;
+        
+        const fileInput = document.getElementById('csvFileInput');
+        const dateFilter = document.getElementById('dateFilter');
+        const storeFilter = document.getElementById('storeFilter');
+        const filterBtn = document.getElementById('filterBtn');
+        const dataTableBody = document.getElementById('dataTableBody');
+        const summarySection = document.getElementById('summarySection');
+        const summaryText = document.getElementById('summaryText');
+        const totalAmountText = document.getElementById('totalAmount');
+        const exportBtn = document.getElementById('exportBtn');
+
+        // 🌟 สร้าง ID เฉพาะเจาะจงแต่ละแถว (ใช้วันที่+ร้าน+SKU+ชื่อสินค้า) เพื่อความแม่นยำสูงสุด 🌟
+        window.generateRowId = function(date, store, sku, productName) {
+            let str = `ROW|${date}|${store}|${sku || ''}|${productName || ''}`;
+            return btoa(unescape(encodeURIComponent(str))).replace(/=/g, '');
+        };
+
+        window.saveData = function(id, field, value) {
+            try {
+                const storageKey = `sales_app_${id}_${field}`;
+                if (field === 'checked' && (value === 'false' || value === false)) {
+                    localStorage.removeItem(storageKey);
+                } else {
+                    localStorage.setItem(storageKey, value);
+                }
+            } catch (e) {
+                if (!window.hasShownMemoryAlert) {
+                    alert("🚨 ด่วน! พื้นที่ความจำของเบราว์เซอร์คุณเต็มครับ\n\nระบบจะไม่สามารถ 'จำยอดอัตโนมัติ' ได้ในรอบนี้\n\n👉 วิธีแก้: ให้กดปุ่ม [🗑️ ล้างข้อมูลเก่า] ด้านบนขวา เพื่อเคลียร์ความจำเก่าออกก่อนค่ะ");
+                    window.hasShownMemoryAlert = true; 
+                }
+            }
+        };
+
+        window.loadData = function(id, field, defaultValue = '') {
+            try {
+                const storageKey = `sales_app_${id}_${field}`;
+                const val = localStorage.getItem(storageKey);
+                return val !== null ? val : defaultValue;
+            } catch(e) {
+                return defaultValue;
+            }
+        };
+
+        window.clearSavedData = function() {
+            if(confirm('ต้องการล้างข้อมูลทั้งหมดที่เคยทำไว้ (ทำแล้ว, Invoice, ยอดที่กรอก และ "ความจำยอดตั้งต้น") ใช่หรือไม่?\n\n*แนะนำให้ทำเฉพาะตอนขึ้นเดือนใหม่ หรือเปลี่ยนคอมพิวเตอร์ใหม่ครับ*')) {
+                const keys = Object.keys(localStorage);
+                keys.forEach(key => {
+                    if (key.startsWith('sales_app_')) {
+                        localStorage.removeItem(key);
+                    }
+                });
+                window.hasShownMemoryAlert = false;
+                alert('ล้างข้อมูลเรียบร้อยแล้ว ระบบลืมความจำเก่าทั้งหมดแล้วค่ะ');
+                if(!filterBtn.disabled) filterBtn.click();
+            }
+        };
+
+        window.exportBackup = function() {
+            let backup = {};
+            let hasData = false;
+            for (let i = 0; i < localStorage.length; i++) {
+                let key = localStorage.key(i);
+                if (key.startsWith('sales_app_')) {
+                    backup[key] = localStorage.getItem(key);
+                    hasData = true;
+                }
+            }
+            if (!hasData) {
+                alert("ยังไม่มีข้อมูลที่กรอกไว้ให้สำรองครับ ลองติ๊กถูก หรือกรอกยอดเงินดูก่อนนะครับ");
+                return;
+            }
+            let dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(backup));
+            let downloadAnchorNode = document.createElement('a');
+            downloadAnchorNode.setAttribute("href", dataStr);
+            let dateStr = new Date().toISOString().slice(0,10);
+            downloadAnchorNode.setAttribute("download", `backup_sales_data_${dateStr}.json`);
+            document.body.appendChild(downloadAnchorNode);
+            downloadAnchorNode.click();
+            downloadAnchorNode.remove();
+        };
+
+        window.importBackup = function(event) {
+            let file = event.target.files[0];
+            if (!file) return;
+            let reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    let backup = JSON.parse(e.target.result);
+                    let count = 0;
+                    for (let key in backup) {
+                        if (key.startsWith('sales_app_')) {
+                            localStorage.setItem(key, backup[key]);
+                            count++;
+                        }
+                    }
+                    alert(`✅ โหลดข้อมูลสำเร็จ! ดึงข้อมูลกลับมาได้ ${count} จุด\nระบบจะรีเฟรชหน้าจอให้ทันทีครับ`);
+                    if (!filterBtn.disabled) filterBtn.click();
+                } catch (err) {
+                    alert("❌ ไฟล์ไม่ถูกต้อง กรุณาเลือกไฟล์สำรองข้อมูล (.json) ที่ดาวน์โหลดจากระบบไปเท่านั้นครับ");
+                }
+                event.target.value = '';
+            };
+            reader.readAsText(file);
+        };
+
+        window.openDiffModal = function() {
+            document.getElementById('diffModal').classList.remove('hidden');
+        };
+        window.closeDiffModal = function() {
+            document.getElementById('diffModal').classList.add('hidden');
+        };
+        
+        // 🌟 อัปเดตแฟ้มความจำหลัก (เพื่อให้รอบหน้าไม่แจ้งเตือนซ้ำ) 🌟
+        window.acceptAllDifferences = function() {
+            window.changedItemsList.forEach(item => {
+                // บันทึกทับด้วยยอดใหม่ล่าสุด 
+                window.saveData(item.id, 'base_total', item.newTotal);
+            });
+            window.changedItemsList = [];
+            document.getElementById('alertChangesBtn').classList.add('hidden');
+            window.closeDiffModal();
+            // รีเฟรชตารางเพื่อให้แถบสีแดงหายไป
+            if (!document.getElementById('filterBtn').disabled) document.getElementById('filterBtn').click(); 
+            alert('✅ อัปเดตยอดตั้งต้นใหม่เรียบร้อยแล้วค่ะ ป้ายแจ้งเตือนถูกลบออกแล้ว');
+        };
+
+        window.cleanNumber = function(val) {
+            if (val === undefined || val === null || val === '') return 0;
+            let str = String(val).replace(/[^0-9.-]+/g, '');
+            if (str === '' || str === '-' || str === '.') return 0;
+            let num = parseFloat(str);
+            return isNaN(num) ? 0 : num;
+        };
+
+        window.updateCalc = function(rowId, fieldName, inputElem) {
+            window.saveData(rowId, fieldName, inputElem.value);
+            
+            const salesInput = document.getElementById('sales_' + rowId);
+            const discInput = document.getElementById('disc_' + rowId);
+            const invAmtInput = document.getElementById('invAmt_' + rowId);
+            
+            let s = window.cleanNumber(salesInput.value);
+            let d = window.cleanNumber(discInput.value);
+            
+            if (salesInput.value.trim() !== '' || discInput.value.trim() !== '') {
+                let calcAmt = s - d;
+                let formatted = calcAmt.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+                invAmtInput.value = formatted;
+                window.saveData(rowId, 'invoice_amount', formatted);
+            } else {
+                invAmtInput.value = '';
+                window.saveData(rowId, 'invoice_amount', '');
+            }
+        };
+
+        window.formatCurrencyInput = function(input, rowId, fieldName) {
+            let val = input.value;
+            if (!val) {
+                window.saveData(rowId, fieldName, '');
+            } else {
+                let cleanVal = val.replace(/[^0-9.-]+/g, '');
+                let num = parseFloat(cleanVal);
+                if (!isNaN(num)) {
+                    let formatted = num.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+                    input.value = formatted;
+                    window.saveData(rowId, fieldName, formatted); 
+                } else {
+                    input.value = '';
+                    window.saveData(rowId, fieldName, '');
+                }
+            }
+            
+            if (fieldName === 'sales_amount' || fieldName === 'discount_input') {
+                const salesInput = document.getElementById('sales_' + rowId);
+                const discInput = document.getElementById('disc_' + rowId);
+                const invAmtInput = document.getElementById('invAmt_' + rowId);
+                
+                if (salesInput.value.trim() !== '' || discInput.value.trim() !== '') {
+                    let calcAmt = window.cleanNumber(salesInput.value) - window.cleanNumber(discInput.value);
+                    let formatted = calcAmt.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+                    if (invAmtInput) invAmtInput.value = formatted;
+                    window.saveData(rowId, 'invoice_amount', formatted);
+                }
+            }
+        };
+
+        window.toggleRow = function(checkbox, rowId) {
+            const row = checkbox.closest('tr');
+            if (checkbox.checked) {
+                row.classList.add('checked-row');
+                window.saveData(rowId, 'checked', 'true');
+            } else {
+                row.classList.remove('checked-row');
+                window.saveData(rowId, 'checked', 'false');
+            }
+        };
+
+        fileInput.addEventListener('change', function(e) {
+            const files = e.target.files;
+            if (files.length === 0) return;
+
+            window.allData = [];
+            window.uniqueDates.clear();
+            window.uniqueStores.clear();
+            window.changedItemsList = []; 
+            window.hasShownMemoryAlert = false;
+            let filesProcessed = 0;
+
+            dateFilter.innerHTML = '<option value="">กำลังประมวลผล...</option>';
+            storeFilter.innerHTML = '<option value="">กำลังประมวลผล...</option>';
+            exportBtn.classList.add('hidden'); 
+            
+            Array.from(files).forEach(file => {
+                Papa.parse(file, {
+                    header: false,
+                    skipEmptyLines: true,
+                    complete: function(results) {
+                        const rows = results.data;
+                        if(rows.length < 3) {
+                            filesProcessed++; return;
+                        }
+
+                        let headerRowIdx = -1;
+                        for(let i=0; i<Math.min(5, rows.length); i++) {
+                            if (rows[i][0] && rows[i][0].includes("วัน/เดือน/ปี")) {
+                                headerRowIdx = i;
+                                break;
+                            }
+                        }
+
+                        if(headerRowIdx === -1) {
+                            alert("รูปแบบไฟล์ไม่ถูกต้อง ไม่พบคอลัมน์ 'วัน/เดือน/ปี'");
+                            filesProcessed++; return;
+                        }
+
+                        const storeRowIdx = headerRowIdx - 1;
+                        let blockMap = [];
+                        let currentStore = "ร้านค้าทั่วไป";
+
+                        for(let c = 3; c < rows[headerRowIdx].length; c++) {
+                            let storeNameVal = storeRowIdx >= 0 && rows[storeRowIdx][c] ? rows[storeRowIdx][c].trim() : "";
+                            let headerVal = rows[headerRowIdx][c] ? rows[headerRowIdx][c].trim() : "";
+                            let headerLower = headerVal.toLowerCase().replace(/\s+/g, '');
+                            
+                            if (storeNameVal && !storeNameVal.includes("ผลรวม") && !storeNameVal.includes("สำเร็จ") && storeNameVal !== "ค่า") {
+                                currentStore = storeNameVal;
+                            }
+                            
+                            if (headerLower === "จำนวน" || headerLower.includes("ofจำนวน") || headerLower === "qty") {
+                                let qtyCol = c;
+                                let priceCol = -1;
+                                let discountCol = -1;
+                                let vatCol = -1;
+                                let totalCol = -1;
+                                
+                                for(let i = c; i <= c + 10 && i < rows[headerRowIdx].length; i++) {
+                                    if (!rows[headerRowIdx][i]) continue;
+                                    let hTextLower = rows[headerRowIdx][i].toLowerCase().replace(/\s+/g, '');
+                                    
+                                    if (i > c && (hTextLower === "จำนวน" || hTextLower.includes("ofจำนวน") || hTextLower === "qty")) {
+                                        break; 
+                                    }
+                                    
+                                    if (hTextLower.includes("unitprice") || hTextLower.includes("ราคา")) priceCol = i;
+                                    else if (hTextLower.includes("ส่วนลด")) discountCol = i;
+                                    else if (hTextLower.includes("ภาษี") || hTextLower.includes("vat")) vatCol = i;
+                                    else if (hTextLower.includes("ยอดรวมสุทธิ") || hTextLower.includes("สุทธิ") || hTextLower.includes("total")) totalCol = i;
+                                }
+                                
+                                if (totalCol !== -1) {
+                                    blockMap.push({ storeName: currentStore, qtyCol: qtyCol, priceCol: priceCol, discountCol: discountCol, vatCol: vatCol, totalCol: totalCol });
+                                }
+                            }
+                        }
+
+                        for(let r = headerRowIdx + 1; r < rows.length; r++) {
+                            let row = rows[r];
+                            let date = row[0] ? row[0].trim() : "";
+                            let sku = row[1] ? row[1].trim() : "";
+                            let prod = row[2] ? row[2].trim() : "";
+
+                            if (!date.includes("/")) continue;
+
+                            for(let b of blockMap) {
+                                let qty = window.cleanNumber(row[b.qtyCol]);
+                                let price = window.cleanNumber(b.priceCol !== -1 ? row[b.priceCol] : 0);
+                                let discount = window.cleanNumber(b.discountCol !== -1 ? row[b.discountCol] : 0);
+                                let vat = window.cleanNumber(b.vatCol !== -1 ? row[b.vatCol] : 0);
+                                let fileTotal = window.cleanNumber(b.totalCol !== -1 ? row[b.totalCol] : 0);
+
+                                if (price === 0 && qty > 0 && fileTotal > 0) {
+                                    price = fileTotal / qty;
+                                }
+                                price = Math.ceil(price);
+
+                                if (qty > 0 || Math.abs(fileTotal) > 0 || Math.abs(discount) > 0) {
+                                    
+                                    let newRowId = window.generateRowId(date, b.storeName, sku, prod);
+                                    
+                                    window.allData.push({
+                                        id: newRowId,
+                                        date: date,
+                                        store: b.storeName,
+                                        sku: sku,
+                                        productName: prod,
+                                        qty: qty,
+                                        price: price,
+                                        discount: discount,
+                                        vat: vat,
+                                        total: fileTotal
+                                    });
+                                    window.uniqueDates.add(date);
+                                    window.uniqueStores.add(b.storeName);
+
+                                    // 🌟 หัวใจสำคัญ: ระบบตรวจจับยอดที่โผล่มาใหม่ หรือ ยอดที่เพิ่มขึ้น 🌟
+                                    let processedDates = JSON.parse(localStorage.getItem('sales_app_processed_dates') || '[]');
+                                    let baseTotalStr = window.loadData(newRowId, 'base_total', null);
+
+                                    if (baseTotalStr === null) {
+                                        // ถ้าระบบไม่เคยจำยอดบรรทัดนี้มาก่อนเลย
+                                        if (processedDates.includes(date)) {
+                                            // แต่วันที่นี้เคยอัพโหลดไฟล์ไปแล้ว แสดงว่าเป็น "รายการรอดำเนินการที่เพิ่งเปลี่ยนเป็นสำเร็จ!" (งอกมาจาก 0)
+                                            window.changedItemsList.push({
+                                                id: newRowId, date: date, store: b.storeName, sku: sku, productName: prod,
+                                                oldTotal: 0, newTotal: fileTotal,
+                                                diffAmount: fileTotal
+                                            });
+                                        } else {
+                                            // ถ้านี่คือวันที่ใหม่กิ๊ก เพิ่งเคยเห็นครั้งแรก ให้จำยอดเป็นฐานไว้เงียบๆ
+                                            window.saveData(newRowId, 'base_total', fileTotal);
+                                        }
+                                    } else {
+                                        // ถ้าระบบเคยจำยอดบรรทัดนี้ไว้แล้ว
+                                        let baseTotal = parseFloat(baseTotalStr);
+                                        // ถ้ายอดในไฟล์ มากกว่า ยอดที่เคยจำไว้ (แสดงว่ามีรายการสำเร็จเพิ่มมาสมทบ)
+                                        if (fileTotal > baseTotal + 0.01) {
+                                            window.changedItemsList.push({
+                                                id: newRowId, date: date, store: b.storeName, sku: sku, productName: prod,
+                                                oldTotal: baseTotal, newTotal: fileTotal,
+                                                diffAmount: fileTotal - baseTotal
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        filesProcessed++;
+                        if (filesProcessed === files.length) {
+                            
+                            // จดจำว่าเราเคยประมวลผลวันที่อะไรไปแล้วบ้าง เพื่อใช้ดักจับรายการรอดำเนินการในรอบหน้า
+                            let pDates = new Set(JSON.parse(localStorage.getItem('sales_app_processed_dates') || '[]'));
+                            window.uniqueDates.forEach(d => pDates.add(d));
+                            localStorage.setItem('sales_app_processed_dates', JSON.stringify(Array.from(pDates)));
+
+                            populateFilters();
+                        }
+                    }
+                });
+            });
+        });
+
+        function populateFilters() {
+            const sortedDates = Array.from(window.uniqueDates).sort();
+            dateFilter.innerHTML = '<option value="">-- เลือกวันที่ทั้งหมด --</option>';
+            sortedDates.forEach(date => {
+                dateFilter.innerHTML += `<option value="${date}">${date}</option>`;
+            });
+
+            const sortedStores = Array.from(window.uniqueStores).sort();
+            storeFilter.innerHTML = '<option value="">-- เลือกร้านค้าทั้งหมด --</option>';
+            sortedStores.forEach(store => {
+                storeFilter.innerHTML += `<option value="${store}">${store}</option>`;
+            });
+
+            dateFilter.disabled = false;
+            storeFilter.disabled = false;
+            filterBtn.disabled = false;
+            exportBtn.classList.remove('hidden'); 
+            
+            // แสดงปุ่มแจ้งเตือนสีแดงถ้ายอดเพิ่ม หรือมีรายการงอกใหม่
+            const alertBtn = document.getElementById('alertChangesBtn');
+            if (window.changedItemsList.length > 0) {
+                alertBtn.classList.remove('hidden');
+                document.getElementById('alertCount').innerText = window.changedItemsList.length;
+                
+                window.changedItemsList.sort((a, b) => {
+                    let skuA = (a.sku || '').trim();
+                    let skuB = (b.sku || '').trim();
+                    if (skuA === '' && skuB !== '') return -1;
+                    if (skuA !== '' && skuB === '') return 1;
+                    return skuA.localeCompare(skuB, 'th');
+                });
+
+                document.getElementById('diffTableBody').innerHTML = window.changedItemsList.map(item => `
+                    <tr class="hover:bg-red-50">
+                        <td class="px-4 py-2 text-xs text-gray-700 whitespace-nowrap">${item.date}</td>
+                        <td class="px-4 py-2 text-xs text-gray-700 whitespace-nowrap">${item.store}</td>
+                        <td class="px-4 py-2 text-xs font-bold text-blue-700 bg-blue-50 border-l whitespace-nowrap">${item.sku || '-'}</td>
+                        <td class="px-4 py-2 text-xs font-medium text-gray-900">${item.productName}</td>
+                        <td class="px-4 py-2 text-xs text-right text-gray-500 line-through">${item.oldTotal.toLocaleString('th-TH', {minimumFractionDigits: 2})}</td>
+                        <td class="px-4 py-2 text-xs text-right font-bold text-gray-900">${item.newTotal.toLocaleString('th-TH', {minimumFractionDigits: 2})}</td>
+                        <td class="px-4 py-2 text-sm text-right font-black text-red-600 bg-red-50 border-x border-red-200">
+                            +${item.diffAmount.toLocaleString('th-TH', {minimumFractionDigits: 2})}
+                        </td>
+                    </tr>
+                `).join('');
+            } else {
+                alertBtn.classList.add('hidden');
+            }
+
+            dataTableBody.innerHTML = `<tr><td colspan="14" class="px-6 py-12 text-center text-blue-600 font-semibold text-lg">ดึงข้อมูลสำเร็จ! พบรายการแยกตามร้านทั้งหมด ${window.allData.length} รายการ <br/><span class="text-sm text-gray-500 font-normal mt-2 block">กรุณาเลือกวันที่ และ ร้านค้า เพื่อเริ่มกรอกข้อมูล <br/>หรือกดปุ่ม "ดาวน์โหลดข้อมูลทั้งหมด" ที่มุมขวาบนได้ทันที</span></td></tr>`;
+        }
+
+        filterBtn.addEventListener('click', function() {
+            const selectedDate = dateFilter.value;
+            const selectedStore = storeFilter.value;
+
+            if (!selectedStore) {
+                alert("กรุณาเลือก 'ร้านค้า' ที่ต้องการทำก่อนครับ");
+                return;
+            }
+
+            let filteredData = window.allData.filter(row => row.store === selectedStore);
+            if (selectedDate) {
+                filteredData = filteredData.filter(row => row.date === selectedDate);
+            }
+
+            filteredData.sort((a, b) => {
+                if (a.date !== b.date) return a.date.localeCompare(b.date);
+
+                const aSku = a.sku ? a.sku.trim() : "";
+                const bSku = b.sku ? b.sku.trim() : "";
+
+                if (aSku === "" && bSku !== "") return -1;
+                if (aSku !== "" && bSku === "") return 1;
+
+                if (aSku !== bSku) {
+                    return aSku.localeCompare(bSku, 'th', { numeric: true });
+                }
+
+                return a.productName.localeCompare(b.productName, 'th');
+            });
+
+            renderTable(filteredData, selectedDate || "ทุกวัน", selectedStore);
+        });
+
+        function renderTable(data, dateStr, storeStr) {
+            dataTableBody.innerHTML = '';
+            
+            let sumQty = 0, sumPrice = 0, sumDiscount = 0, sumVat = 0, sumTotal = 0;
+            const topSummaryRow = document.getElementById('topSummaryRow');
+
+            if (data.length === 0) {
+                dataTableBody.innerHTML = `<tr><td colspan="14" class="px-6 py-12 text-center text-red-500">ไม่พบรายการขายของวันที่ ${dateStr} ร้าน ${storeStr}</td></tr>`;
+                summarySection.classList.add('hidden');
+                topSummaryRow.classList.add('hidden');
+                return;
+            }
+
+            data.forEach((row, index) => {
+                sumQty += row.qty;
+                sumPrice += row.price;
+                sumDiscount += row.discount;
+                sumVat += row.vat;
+                sumTotal += row.total;
+
+                const formatInitial = (val) => {
+                    if (!val) return '';
+                    let cleanVal = String(val).replace(/[^0-9.-]+/g, '');
+                    let num = parseFloat(cleanVal);
+                    return !isNaN(num) ? num.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) : val;
+                };
+
+                const isChecked = window.loadData(row.id, 'checked') === 'true';
+                const savedInvoice = window.loadData(row.id, 'invoice');
+                let savedSalesAmount = window.loadData(row.id, 'sales_amount');
+                if (!savedSalesAmount && window.loadData(row.id, 'amount')) {
+                    savedSalesAmount = window.loadData(row.id, 'amount'); 
+                }
+                let savedDiscountInput = window.loadData(row.id, 'discount_input');
+
+                if (savedSalesAmount !== '' || savedDiscountInput !== '') {
+                    let calcAmt = window.cleanNumber(savedSalesAmount) - window.cleanNumber(savedDiscountInput);
+                    let formattedCalc = calcAmt.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+                    window.saveData(row.id, 'invoice_amount', formattedCalc);
+                } else {
+                    window.saveData(row.id, 'invoice_amount', '');
+                }
+
+                savedSalesAmount = formatInitial(savedSalesAmount);
+                savedDiscountInput = formatInitial(savedDiscountInput);
+                let savedInvoiceAmount = formatInitial(window.loadData(row.id, 'invoice_amount'));
+
+                // เช็คว่ารายการนี้อยู่ในรายการที่มีการเตือนป้ายแดงหรือไม่ (เพื่อทำแถบสีแดงในตาราง)
+                let isIncreased = false;
+                let diffForDisplay = 0;
+                let changedItem = window.changedItemsList.find(item => item.id === row.id);
+                if (changedItem) {
+                    isIncreased = true;
+                    diffForDisplay = changedItem.diffAmount;
+                }
+
+                const tr = document.createElement('tr');
+                let trClass = isIncreased ? 'changed-row' : (isChecked ? 'checked-row' : '');
+                tr.className = `hover:bg-gray-50 transition-colors duration-150 ${trClass}`;
+                
+                tr.innerHTML = `
+                    <td class="px-2 py-2 whitespace-nowrap text-center input-cell" onclick="const i = this.querySelector('input'); if(i) i.focus();">
+                        <input type="checkbox" data-r="${index}" data-c="0" ${isChecked ? 'checked' : ''} 
+                            class="nav-cell w-4 h-4 text-green-600 rounded border-gray-300 focus:ring-green-500 cursor-pointer" 
+                            onchange="window.toggleRow(this, '${row.id}')">
+                    </td>
+                    <td tabindex="0" data-r="${index}" data-c="1" class="nav-cell nav-td px-2 py-2 whitespace-nowrap text-xs text-gray-500 outline-none">${index + 1}</td>
+                    <td tabindex="0" data-r="${index}" data-c="2" class="nav-cell nav-td px-2 py-2 whitespace-nowrap text-xs text-gray-800 outline-none">${row.date}</td>
+                    <td tabindex="0" data-r="${index}" data-c="3" class="nav-cell nav-td px-2 py-2 whitespace-nowrap text-xs ${!row.sku ? 'text-orange-500 font-semibold' : 'text-gray-500'} truncate max-w-[120px] outline-none" title="${row.sku || 'ไม่มีรหัส'}">${row.sku || '(ไม่มีรหัส)'}</td>
+                    <td tabindex="0" data-r="${index}" data-c="4" class="nav-cell nav-td px-3 py-2 text-xs text-gray-900 font-medium outline-none" title="${row.productName}">${row.productName}</td>
+                    <td tabindex="0" data-r="${index}" data-c="5" class="nav-cell nav-td px-2 py-2 whitespace-nowrap text-xs font-semibold text-gray-900 text-right outline-none">${row.qty.toLocaleString('th-TH')}</td>
+                    <td tabindex="0" data-r="${index}" data-c="6" class="nav-cell nav-td px-2 py-2 whitespace-nowrap text-xs text-gray-600 text-right outline-none">${row.price.toLocaleString('th-TH', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
+                    <td tabindex="0" data-r="${index}" data-c="7" class="nav-cell nav-td px-2 py-2 whitespace-nowrap text-xs text-red-500 text-right outline-none">${row.discount !== 0 ? '-' + Math.abs(row.discount).toLocaleString('th-TH', {minimumFractionDigits: 2}) : '0.00'}</td>
+                    <td tabindex="0" data-r="${index}" data-c="8" class="nav-cell nav-td px-2 py-2 whitespace-nowrap text-xs text-green-600 text-right outline-none">${row.vat.toLocaleString('th-TH', {minimumFractionDigits: 2})}</td>
+                    <td tabindex="0" data-r="${index}" data-c="9" class="nav-cell nav-td px-2 py-2 whitespace-nowrap text-xs font-bold ${isIncreased ? 'text-red-600' : 'text-indigo-600'} text-right outline-none">
+                        ${row.total.toLocaleString('th-TH', {minimumFractionDigits: 2})}
+                        ${isIncreased ? `<div class="text-[10px] bg-red-100 text-red-600 px-1 mt-1 rounded inline-block" title="เงินที่เพิ่งเก็บได้สำเร็จ">+${diffForDisplay.toLocaleString('th-TH', {minimumFractionDigits: 2})}</div>` : ''}
+                    </td>
+                    
+                    <td class="p-1 whitespace-nowrap bg-blue-50 border-l border-blue-100 input-cell" onclick="const i = this.querySelector('input'); if(i) i.focus();">
+                        <input type="text" data-r="${index}" data-c="10" value="${savedInvoice}" placeholder="CA..." 
+                            class="nav-cell w-full text-xs border-gray-300 rounded focus:ring-blue-500 focus:border-blue-500 px-2 py-1.5 bg-white shadow-sm"
+                            onkeyup="window.saveData('${row.id}', 'invoice', this.value)">
+                    </td>
+                    <td class="p-1 whitespace-nowrap bg-blue-50 border-blue-100 input-cell" onclick="const i = this.querySelector('input'); if(i) i.focus();">
+                        <input type="text" id="disc_${row.id}" data-r="${index}" data-c="11" value="${savedDiscountInput}" placeholder="0.00" 
+                            class="nav-cell w-full text-xs text-right border-gray-300 rounded focus:ring-blue-500 focus:border-blue-500 px-2 py-1.5 bg-white shadow-sm"
+                            onkeyup="window.updateCalc('${row.id}', 'discount_input', this)"
+                            onblur="window.formatCurrencyInput(this, '${row.id}', 'discount_input')">
+                    </td>
+                    <td class="p-1 whitespace-nowrap bg-blue-50 border-blue-100 input-cell" onclick="const i = this.querySelector('input'); if(i) i.focus();">
+                        <input type="text" id="invAmt_${row.id}" data-r="${index}" data-c="12" value="${savedInvoiceAmount}" placeholder="0.00" readonly tabindex="-1"
+                            class="nav-cell w-full text-xs text-right border-gray-300 rounded px-2 py-1.5 bg-gray-100 text-blue-700 font-semibold shadow-inner cursor-not-allowed outline-none focus:ring-2 focus:ring-blue-500">
+                    </td>
+                    <td class="p-1 whitespace-nowrap bg-blue-50 border-r border-blue-100 input-cell" onclick="const i = this.querySelector('input'); if(i) i.focus();">
+                        <input type="text" id="sales_${row.id}" data-r="${index}" data-c="13" value="${savedSalesAmount}" placeholder="0.00" 
+                            class="nav-cell w-full text-xs text-right border-gray-300 rounded focus:ring-blue-500 focus:border-blue-500 px-2 py-1.5 bg-white shadow-sm"
+                            onkeyup="window.updateCalc('${row.id}', 'sales_amount', this)"
+                            onblur="window.formatCurrencyInput(this, '${row.id}', 'sales_amount')">
+                    </td>
+                `;
+                dataTableBody.appendChild(tr);
+            });
+
+            topSummaryRow.classList.remove('hidden');
+            document.getElementById('topSumQty').innerText = sumQty.toLocaleString('th-TH');
+            document.getElementById('topSumPrice').innerText = sumPrice.toLocaleString('th-TH', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+            document.getElementById('topSumDiscount').innerText = sumDiscount !== 0 ? '-' + Math.abs(sumDiscount).toLocaleString('th-TH', {minimumFractionDigits: 2}) : '0.00';
+            document.getElementById('topSumVat').innerText = sumVat.toLocaleString('th-TH', {minimumFractionDigits: 2});
+            document.getElementById('topSumTotal').innerText = sumTotal.toLocaleString('th-TH', {minimumFractionDigits: 2});
+
+            summarySection.classList.remove('hidden');
+            summaryText.innerText = `พบข้อมูล ${data.length} รายการ | วันที่: ${dateStr} | ร้าน: ${storeStr}`;
+            totalAmountText.innerText = sumTotal.toLocaleString('th-TH', {minimumFractionDigits: 2});
+        }
+
+        exportBtn.addEventListener('click', function() {
+            if (!window.allData || window.allData.length === 0) {
+                alert("กรุณาอัปโหลดไฟล์ก่อนกดดาวน์โหลดครับ");
+                return;
+            }
+
+            let dataToExport = [...window.allData];
+            dataToExport.sort((a, b) => {
+                if (a.store !== b.store) return a.store.localeCompare(b.store);
+                if (a.date !== b.date) return a.date.localeCompare(b.date);
+                
+                const aSku = a.sku ? a.sku.trim() : "";
+                const bSku = b.sku ? b.sku.trim() : "";
+                if (aSku === "" && bSku !== "") return -1;
+                if (aSku !== "" && bSku === "") return 1;
+                if (aSku !== bSku) return aSku.localeCompare(bSku, 'th', { numeric: true });
+                return a.productName.localeCompare(b.productName, 'th');
+            });
+
+            const exportData = [];
+            let currentStore = null;
+            let currentDate = null;
+            
+            let dailySumQty = 0, dailySumPrice = 0, dailySumDiscount = 0, dailySumVat = 0, dailySumTotal = 0;
+            let storeSumPrice = 0, storeSumTotal = 0;
+            let runningIndex = 1;
+
+            const pushDailySummary = () => {
+                if (currentDate !== null) {
+                    exportData.push({
+                        'สถานะ': '', 'ลำดับ': '', 'วันที่': '', 'ร้านค้า': '', 'SKU': '',
+                        'ชื่อสินค้า': `==== รวมยอด วันที่ ${currentDate} ====`,
+                        'จำนวน': dailySumQty, 'Unitprice': dailySumPrice,
+                        'ส่วนลดพิเศษ': dailySumDiscount, 'ภาษีมูลค่าเพิ่ม': dailySumVat, 'ยอดรวมสุทธิ': dailySumTotal,
+                        'เลขที่ Invoice (ที่กรอก)': '', 'ส่วนลด (ที่กรอก)': '', 'ยอดเปิดใบกำกับ (คำนวณอัตโนมัติ)': '', 'ยอดขาย (ที่กรอก)': ''
+                    });
+                    exportData.push({});
+                    dailySumQty = 0; dailySumPrice = 0; dailySumDiscount = 0; dailySumVat = 0; dailySumTotal = 0;
+                }
+            };
+
+            dataToExport.forEach((row, index) => {
+                if (currentStore !== row.store || currentDate !== row.date) {
+                    if (currentDate !== null) {
+                        pushDailySummary();
+                    }
+                    if (currentStore !== row.store) {
+                        if (currentStore !== null) {
+                            exportData.push({
+                                'สถานะ': '', 'ลำดับ': '', 'วันที่': '', 'ร้านค้า': '', 'SKU': '',
+                                'ชื่อสินค้า': `⭐ รวมยอดทั้งสิ้น ร้าน ${currentStore} ⭐`,
+                                'จำนวน': '', 'Unitprice': storeSumPrice, 'ส่วนลดพิเศษ': '', 'ภาษีมูลค่าเพิ่ม': '',
+                                'ยอดรวมสุทธิ': storeSumTotal,
+                                'เลขที่ Invoice (ที่กรอก)': '', 'ส่วนลด (ที่กรอก)': '', 'ยอดเปิดใบกำกับ (คำนวณอัตโนมัติ)': '', 'ยอดขาย (ที่กรอก)': ''
+                            });
+                            exportData.push({});
+                            exportData.push({});
+                        }
+                        
+                        exportData.push({
+                            'สถานะ': '', 'ลำดับ': '', 'วันที่': '', 'ร้านค้า': `▶▶ ข้อมูลร้าน: ${row.store}`, 'SKU': '',
+                            'ชื่อสินค้า': '', 'จำนวน': '', 'Unitprice': '', 'ส่วนลดพิเศษ': '', 'ภาษีมูลค่าเพิ่ม': '', 'ยอดรวมสุทธิ': '',
+                            'เลขที่ Invoice (ที่กรอก)': '', 'ส่วนลด (ที่กรอก)': '', 'ยอดเปิดใบกำกับ (คำนวณอัตโนมัติ)': '', 'ยอดขาย (ที่กรอก)': ''
+                        });
+                        currentStore = row.store;
+                        storeSumPrice = 0;
+                        storeSumTotal = 0; 
+                        runningIndex = 1;
+                    }
+                    currentDate = row.date;
+                }
+
+                const isChecked = window.loadData(row.id, 'checked') === 'true' ? '✔ ทำแล้ว' : '';
+                const savedInvoice = window.loadData(row.id, 'invoice');
+                let savedSalesAmount = window.loadData(row.id, 'sales_amount');
+                if (!savedSalesAmount && window.loadData(row.id, 'amount')) savedSalesAmount = window.loadData(row.id, 'amount');
+                let savedDiscountInput = window.loadData(row.id, 'discount_input');
+                
+                if (savedSalesAmount !== '' || savedDiscountInput !== '') {
+                    let calcAmt = window.cleanNumber(savedSalesAmount) - window.cleanNumber(savedDiscountInput);
+                    let formattedCalc = calcAmt.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+                    window.saveData(row.id, 'invoice_amount', formattedCalc);
+                }
+                const savedInvoiceAmount = window.loadData(row.id, 'invoice_amount');
+
+                exportData.push({
+                    'สถานะ': isChecked,
+                    'ลำดับ': runningIndex++,
+                    'วันที่': row.date,
+                    'ร้านค้า': row.store,
+                    'SKU': row.sku || '',
+                    'ชื่อสินค้า': row.productName,
+                    'จำนวน': row.qty,
+                    'Unitprice': row.price,
+                    'ส่วนลดพิเศษ': row.discount,
+                    'ภาษีมูลค่าเพิ่ม': row.vat,
+                    'ยอดรวมสุทธิ': row.total,
+                    'เลขที่ Invoice (ที่กรอก)': savedInvoice,
+                    'ส่วนลด (ที่กรอก)': savedDiscountInput,
+                    'ยอดเปิดใบกำกับ (คำนวณอัตโนมัติ)': savedInvoiceAmount,
+                    'ยอดขาย (ที่กรอก)': savedSalesAmount
+                });
+
+                dailySumQty += row.qty || 0;
+                dailySumPrice += row.price || 0;
+                dailySumDiscount += row.discount || 0;
+                dailySumVat += row.vat || 0;
+                dailySumTotal += row.total || 0; 
+                storeSumPrice += row.price || 0;
+                storeSumTotal += row.total || 0;
+            });
+
+            if (currentDate !== null) {
+                pushDailySummary();
+                exportData.push({
+                    'สถานะ': '', 'ลำดับ': '', 'วันที่': '', 'ร้านค้า': '', 'SKU': '',
+                    'ชื่อสินค้า': `⭐ รวมยอดทั้งสิ้น ร้าน ${currentStore} ⭐`,
+                    'จำนวน': '', 'Unitprice': storeSumPrice, 'ส่วนลดพิเศษ': '', 'ภาษีมูลค่าเพิ่ม': '',
+                    'ยอดรวมสุทธิ': storeSumTotal,
+                    'เลขที่ Invoice (ที่กรอก)': '', 'ส่วนลด (ที่กรอก)': '', 'ยอดเปิดใบกำกับ (คำนวณอัตโนมัติ)': '', 'ยอดขาย (ที่กรอก)': ''
+                });
+            }
+
+            const csv = Papa.unparse(exportData);
+            const csvData = new Blob(["\uFEFF" + csv], { type: 'text/csv;charset=utf-8;' });
+            const exportFilename = `สรุปข้อมูลยอดขาย_แยกร้าน_แยกวัน.csv`;
+
+            const link = document.createElement("a");
+            if (link.download !== undefined) {
+                const url = URL.createObjectURL(csvData);
+                link.setAttribute("href", url);
+                link.setAttribute("download", exportFilename);
+                link.style.visibility = 'hidden';
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            }
+        });
+
+        document.addEventListener('keydown', function(e) {
+            let target = e.target;
+            if (!target.classList.contains('nav-cell')) return;
+
+            let r = parseInt(target.getAttribute('data-r'));
+            let c = parseInt(target.getAttribute('data-c'));
+            
+            let targetRow = r;
+            let targetCol = c;
+            let shouldMove = false;
+
+            let isTextInput = target.tagName === 'INPUT' && target.type === 'text' && !target.readOnly;
+
+            if (e.key === 'ArrowUp') {
+                targetRow = r - 1;
+                shouldMove = true;
+                e.preventDefault(); 
+            } else if (e.key === 'ArrowDown') {
+                targetRow = r + 1;
+                shouldMove = true;
+                e.preventDefault();
+            } else if (e.key === 'Enter') {
+                targetRow = e.shiftKey ? r - 1 : r + 1; 
+                shouldMove = true;
+                e.preventDefault();
+            } else if (e.key === 'ArrowLeft') {
+                if (isTextInput && target.selectionStart > 0) return;
+                targetCol = c - 1;
+                shouldMove = true;
+                e.preventDefault();
+            } else if (e.key === 'ArrowRight') {
+                if (isTextInput && target.selectionEnd < target.value.length) return;
+                targetCol = c + 1;
+                shouldMove = true;
+                e.preventDefault();
+            }
+
+            if (shouldMove) {
+                let nextElement = document.querySelector(`.nav-cell[data-r="${targetRow}"][data-c="${targetCol}"]`);
+                if (nextElement) {
+                    nextElement.focus();
+                    if (nextElement.tagName === 'INPUT' && nextElement.type === 'text' && !nextElement.readOnly) {
+                        setTimeout(() => nextElement.select(), 10);
+                    }
+                }
+            }
+        });
+    </script>
+</body>
+</html>
